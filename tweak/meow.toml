@@ -1,0 +1,53 @@
+# meow build (dev). Release fallback: Theos Makefile.
+[project]
+name = "videocontrolsplus"
+archs = ["armv7"]
+min_ios = "4.3"
+sdk = "6.1"
+
+[[project.tree]]
+from = "layout/Library"
+to = "Library"
+
+[product.VideoControlsPlus]
+kind = "tweak"
+src = ["Tweak.xm"]
+cflags = ["-I${MEOW_HEADERS}", "-F${MEOW_VENDOR_LIB}"]
+frameworks = ["UIKit", "Foundation", "CoreFoundation", "CoreGraphics", "QuartzCore", "CydiaSubstrate"]
+ldflags = ["-F${MEOW_VENDOR_LIB}", "-lobjc"]
+filter_bundles = ["com.apple.MediaPlayer", "eu.heinelt.ifile"]
+
+[product.VideoControlsPlusPrefs]
+kind = "bundle"
+src = ["VideoControlsPlusPrefs/VideoControlsPlusListController.m"]
+cflags = ["-I${MEOW_HEADERS}", "-F${MEOW_VENDOR_LIB}"]
+ldflags = ["-F${SDK}/System/Library/PrivateFrameworks", "-F${MEOW_VENDOR_LIB}", "-lobjc"]
+frameworks = ["UIKit", "Foundation", "CoreGraphics", "CoreFoundation", "Preferences"]
+arc = true
+info_plist = "VideoControlsPlusPrefs/Info.plist"
+resources = "VideoControlsPlusPrefs/Resources"
+install = "Library/PreferenceBundles"
+
+[product.vcphelper]
+kind = "tool"
+src = ["vcphelper/vcphelper.c"]
+install = "usr/libexec/vcphelper"
+
+[product.VideoControlsPlusHLS]
+kind = "tweak"
+src = ["VideoControlsPlusHLS/VideoControlsPlusHLS.c"]
+cflags = ["-I${MEOW_HEADERS}", "-F${MEOW_VENDOR_LIB}"]
+frameworks = ["CoreFoundation", "CydiaSubstrate"]
+ldflags = ["-F${MEOW_VENDOR_LIB}"]
+filter_executables = ["mediaserverd"]
+
+[package]
+id = "com.noname122021.videocontrolsplus"
+name = "VideoControls+"
+version = "1.1.0"
+description = "Modern skip and speed controls for iOS 6 video player."
+maintainer = "noname122021"
+author = "noname122021"
+section = "Tweaks"
+depends = "mobilesubstrate, preferenceloader"
+scripts = { postinst = "layout/DEBIAN/postinst" }

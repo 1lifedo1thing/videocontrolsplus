@@ -1,4 +1,5 @@
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,7 +25,7 @@ int main(int argc, char **argv) {
                 char fullpath[256];
                 snprintf(fullpath, sizeof(fullpath), "/Applications/iFile.app/%s", ent->d_name);
                 struct stat st;
-                if (stat(fullpath, &st) == 0 && S_ISREG(st.st_mode)) {
+                if (lstat(fullpath, &st) == 0 && S_ISREG(st.st_mode)) {
                     mode_t newMode = turnOn ? (st.st_mode & ~S_ISUID) : (st.st_mode | S_ISUID);
                     chmod(fullpath, newMode);
                 }
@@ -33,7 +34,16 @@ int main(int argc, char **argv) {
         closedir(dir);
     }
 
-    // Terminate any running iFile instance cleanly so kernel reloads binary with new permission state
-    system("killall -9 iFile iFile_ iFile5 iFile4 iFile3 iFile2 2>/dev/null");
+    // Terminate any running iFile instance cleanly without relying on PATH or shell
+    pid_t pid = fork();
+    if (pid == 0) {
+        char *const args[] = {"/usr/bin/killall", "-9", "iFile", "iFile_", "iFile5", "iFile4", "iFile3", "iFile2", NULL};
+        char *const env[] = {NULL};
+        execve("/usr/bin/killall", args, env);
+        _exit(127);
+    } else if (pid > 0) {
+        int status = 0;
+        waitpid(pid, &status, 0);
+    }
     return 0;
 }

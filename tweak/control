@@ -1,6 +1,6 @@
 Package: com.noname122021.videocontrolsplus
 Name: VideoControls+
-Version: 1.0.4
+Version: 1.1.0
 Architecture: iphoneos-arm
 Description: Modern skip and speed controls for iOS 6 video player.
 Maintainer: noname122021

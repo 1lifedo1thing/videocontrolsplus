@@ -2,17 +2,21 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 
+@interface MPAVItem : NSObject
+- (BOOL)isVideo;
+- (float)defaultPlaybackRate;
+- (void)setDefaultPlaybackRate:(float)rate;
+@end
+
 @interface MPAVController : NSObject
 - (double)currentTime;
 - (void)setCurrentTime:(double)time;
 - (double)durationOfCurrentItemIfAvailable;
 - (float)rate;
-- (void)setRate:(float)rate;
+- (BOOL)setRate:(float)rate;
 - (BOOL)isPlaying;
-@end
-
-@interface MPAVItem : NSObject
-- (BOOL)isVideo;
+- (int)playbackMode;
+- (MPAVItem *)currentItem;
 @end
 
 @interface MPTransportControls : UIView
@@ -27,130 +31,40 @@
 - (int)interfaceOrientation;
 @end
 
-@interface MPInlineTransportControls : MPTransportControls
-@end
-
-@interface MPFullScreenTransportControls : MPTransportControls
-@end
-
-@interface MPPadFullScreenTransportControls : MPTransportControls
-@end
+static const float kSpeedRates[] = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.25f, 2.5f};
+static NSString *const kSpeedLabels[] = {@"0.5x", @"0.75x", @"1x", @"1.25x", @"1.5x", @"1.75x", @"2x", @"2.25x", @"2.5x"};
+static const NSUInteger kSpeedCount = sizeof(kSpeedRates) / sizeof(kSpeedRates[0]);
 
 static UIImage *sSkipBack10 = nil;
 static UIImage *sSkipForward10 = nil;
 static NSMutableDictionary *sSpeedImages = nil;
 
 static BOOL sTweakEnabled = YES;
-
-static void loadPreferences() {
-    NSDictionary *prefs = [NSDictionary dictionaryWithContentsOfFile:@"/var/mobile/Library/Preferences/com.noname122021.videocontrolsplus.plist"];
-    if (prefs && [prefs objectForKey:@"enabled"]) {
-        sTweakEnabled = [[prefs objectForKey:@"enabled"] boolValue];
-    } else {
-        sTweakEnabled = YES;
-    }
-}
-
-// Global target speed multiplier chosen by the user for the current session
 static float sCurrentTargetRate = 1.0f;
 static MPTransportControls *sActiveTransportControls = nil;
 
-// Seek aggregation state
-static double sTargetSeekTime = -1.0;
-static double sCommittedSeekTime = -1.0;
-static NSTimeInterval sLastSeekCommitTime = 0.0;
-static NSTimeInterval sLastSeekTapTime = 0.0;
-static BOOL sSeekTimerScheduled = NO;
-static MPAVController *sPendingSeekPlayer = nil;
-
-@interface VCPSeekDispatcher : NSObject
-+ (instancetype)sharedInstance;
-- (void)handleSeekDelta:(double)delta withPlayer:(MPAVController *)player;
-- (void)flushPendingSeek;
-- (void)reset;
-@end
-
-@implementation VCPSeekDispatcher
-
-+ (instancetype)sharedInstance {
-    static VCPSeekDispatcher *sInstance = nil;
-    if (!sInstance) {
-        sInstance = [[VCPSeekDispatcher alloc] init];
-    }
-    return sInstance;
+static void loadPreferences(void) {
+    NSDictionary *prefs = [NSDictionary dictionaryWithContentsOfFile:@"/var/mobile/Library/Preferences/com.noname122021.videocontrolsplus.plist"];
+    id val = [prefs objectForKey:@"enabled"];
+    sTweakEnabled = val ? [val boolValue] : YES;
 }
 
-- (void)handleSeekDelta:(double)delta withPlayer:(MPAVController *)player {
-    if (!player) return;
-
-    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-    double dur = [player durationOfCurrentItemIfAvailable];
-
-    // If idle (>1.5s since last tap) or uninitialized, start a new seek series from player's current position
-    if (sTargetSeekTime < 0.0 || (now - sLastSeekTapTime) > 1.5) {
-        sTargetSeekTime = [player currentTime] + delta;
-        sCommittedSeekTime = -1.0;
-    } else {
-        // Tapping in progress: accumulate continuously
-        sTargetSeekTime += delta;
-    }
-
-    // Clamp within valid video boundaries
-    if (sTargetSeekTime < 0.0) sTargetSeekTime = 0.0;
-    if (dur > 0.0 && sTargetSeekTime > dur) sTargetSeekTime = dur;
-
-    sLastSeekTapTime = now;
-    sPendingSeekPlayer = player;
-
-    NSTimeInterval elapsedSinceCommit = now - sLastSeekCommitTime;
-
-    // Minimum hardware turnaround time (~0.5s) between consecutive seeks on Apple A4/A5
-    if (elapsedSinceCommit >= 0.50) {
-        // Safe to execute immediately: no in-flight hardware seek lock
-        [self dispatchSeekNow];
-    } else if (!sSeekTimerScheduled) {
-        // Hardware is still demuxing the previous seek: buffer this tap and fire as soon as turnaround finishes
-        sSeekTimerScheduled = YES;
-        NSTimeInterval remaining = 0.50 - elapsedSinceCommit;
-        if (remaining < 0.01) remaining = 0.01;
-        [self performSelector:@selector(flushPendingSeek) withObject:nil afterDelay:remaining];
-    }
-}
-
-- (void)dispatchSeekNow {
-    if (sPendingSeekPlayer && sTargetSeekTime >= 0.0) {
-        sCommittedSeekTime = sTargetSeekTime;
-        sLastSeekCommitTime = [NSDate timeIntervalSinceReferenceDate];
-        [sPendingSeekPlayer setCurrentTime:sTargetSeekTime];
-    }
-}
-
-- (void)flushPendingSeek {
-    sSeekTimerScheduled = NO;
-    if (sPendingSeekPlayer && sTargetSeekTime >= 0.0) {
-        // If user tapped more while hardware was seeking, commit the newly accumulated target immediately
-        if (fabs(sTargetSeekTime - sCommittedSeekTime) > 0.01) {
-            [self dispatchSeekNow];
+static NSUInteger indexForRate(float rate) {
+    NSUInteger best = 2; // 1x
+    float bestDiff = fabsf(rate - kSpeedRates[best]);
+    for (NSUInteger i = 0; i < kSpeedCount; i++) {
+        float diff = fabsf(rate - kSpeedRates[i]);
+        if (diff < bestDiff) {
+            bestDiff = diff;
+            best = i;
         }
     }
+    return best;
 }
-
-- (void)reset {
-    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(flushPendingSeek) object:nil];
-    sSeekTimerScheduled = NO;
-    sTargetSeekTime = -1.0;
-    sCommittedSeekTime = -1.0;
-    sLastSeekCommitTime = 0.0;
-    sLastSeekTapTime = 0.0;
-    sPendingSeekPlayer = nil;
-}
-
-@end
 
 static UIImage *loadImageNamed(NSString *name) {
     NSString *base = @"/Library/Application Support/VideoControlsPlus";
-    CGFloat scale = [[UIScreen mainScreen] scale];
-    if (scale > 1.5f) {
+    if ([[UIScreen mainScreen] scale] > 1.5f) {
         NSString *path2x = [base stringByAppendingPathComponent:[NSString stringWithFormat:@"%@@2x.png", name]];
         UIImage *raw = [UIImage imageWithContentsOfFile:path2x];
         if (raw) {
@@ -161,106 +75,209 @@ static UIImage *loadImageNamed(NSString *name) {
     return [UIImage imageWithContentsOfFile:path1x];
 }
 
-static void loadCustomImagesIfNeeded() {
-    if (!sSkipBack10) {
-        sSkipBack10 = [loadImageNamed(@"skip_back_10") retain];
-        sSkipForward10 = [loadImageNamed(@"skip_forward_10") retain];
-        
-        sSpeedImages = [[NSMutableDictionary alloc] init];
-        NSArray *rates = @[@"0.5x", @"0.75x", @"1x", @"1.25x", @"1.5x", @"2x"];
-        for (NSString *r in rates) {
-            UIImage *img = loadImageNamed([NSString stringWithFormat:@"speed_%@", r]);
-            if (img) [sSpeedImages setObject:img forKey:r];
-        }
+static void loadCustomImagesIfNeeded(void) {
+    if (sSkipBack10) return;
+    sSkipBack10 = [loadImageNamed(@"skip_back_10") retain];
+    sSkipForward10 = [loadImageNamed(@"skip_forward_10") retain];
+    sSpeedImages = [[NSMutableDictionary alloc] init];
+    for (NSUInteger i = 0; i < kSpeedCount; i++) {
+        UIImage *img = loadImageNamed([NSString stringWithFormat:@"speed_%@", kSpeedLabels[i]]);
+        if (img) [sSpeedImages setObject:img forKey:kSpeedLabels[i]];
     }
+}
+
+static UIImage *renderSpeedBadgeImage(NSString *label) {
+    CGSize size = CGSizeMake(32.0f, 24.0f);
+    UIGraphicsBeginImageContextWithOptions(size, NO, 0.0f);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    if (!ctx) {
+        UIGraphicsEndImageContext();
+        return nil;
+    }
+
+    UIFont *font = [UIFont boldSystemFontOfSize:11.0f];
+    CGFloat actualSize = 11.0f;
+    CGSize textSize = [label sizeWithFont:font
+                              minFontSize:8.0f
+                           actualFontSize:&actualSize
+                                 forWidth:size.width - 2.0f
+                            lineBreakMode:NSLineBreakByClipping];
+    UIFont *drawFont = [UIFont boldSystemFontOfSize:actualSize];
+    CGPoint pt = CGPointMake(floorf((size.width - textSize.width) * 0.5f),
+                             floorf((size.height - textSize.height) * 0.5f));
+
+    CGContextSetShadowWithColor(ctx, CGSizeMake(0.0f, -1.0f), 0.5f, [[UIColor colorWithWhite:0.0f alpha:0.65f] CGColor]);
+    [[UIColor whiteColor] set];
+    [label drawAtPoint:pt withFont:drawFont];
+
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return img;
 }
 
 static UIImage *speedImageForRate(float rate) {
     loadCustomImagesIfNeeded();
-    NSString *key = @"1x";
-    if (rate >= 0.40f && rate <= 0.60f) key = @"0.5x";
-    else if (rate >= 0.70f && rate <= 0.80f) key = @"0.75x";
-    else if (rate >= 0.95f && rate <= 1.05f) key = @"1x";
-    else if (rate >= 1.20f && rate <= 1.30f) key = @"1.25x";
-    else if (rate >= 1.45f && rate <= 1.55f) key = @"1.5x";
-    else if (rate >= 1.95f && rate <= 2.05f) key = @"2x";
-    return [sSpeedImages objectForKey:key] ?: [sSpeedImages objectForKey:@"1x"];
+    NSString *key = kSpeedLabels[indexForRate(rate)];
+    UIImage *img = [sSpeedImages objectForKey:key];
+    if (!img) {
+        img = renderSpeedBadgeImage(key);
+        if (img) [sSpeedImages setObject:img forKey:key];
+    }
+    return img ?: [sSpeedImages objectForKey:@"1x"];
+}
+
+static UIImage *customImageForPart(unsigned long long part) {
+    loadCustomImagesIfNeeded();
+    if ((part == 0x2 || part == 0x2000000) && sSkipBack10) return sSkipBack10;
+    if ((part == 0x4 || part == 0x4000000) && sSkipForward10) return sSkipForward10;
+    if (part == 0x80) return speedImageForRate(sCurrentTargetRate);
+    return nil;
 }
 
 static BOOL isVideoTransport(MPTransportControls *self) {
-    if ([self isKindOfClass:objc_getClass("MPInlineTransportControls")] ||
-        [self isKindOfClass:objc_getClass("MPFullScreenTransportControls")] ||
+    if ([self isKindOfClass:objc_getClass("MPInlineTransportControls")]) {
+        return NO;
+    }
+    if ([self isKindOfClass:objc_getClass("MPFullScreenTransportControls")] ||
         [self isKindOfClass:objc_getClass("MPPadFullScreenTransportControls")]) {
         return YES;
     }
     MPAVItem *item = [self item];
-    if (item && [item respondsToSelector:@selector(isVideo)] && [item isVideo]) {
-        return YES;
-    }
-    return NO;
+    return (item && [item respondsToSelector:@selector(isVideo)] && [item isVideo]);
 }
 
-static void updateSpeedButtonUI() {
-    if (sActiveTransportControls && [sActiveTransportControls window]) {
-        UIButton *btn = [sActiveTransportControls buttonForPart:0x80];
-        if (btn) {
-            UIImage *newImg = speedImageForRate(sCurrentTargetRate);
-            [btn setImage:newImg forState:UIControlStateNormal];
-        }
-        if ([sActiveTransportControls respondsToSelector:@selector(_updateButtonImageForPart:)]) {
-            [sActiveTransportControls _updateButtonImageForPart:0x80];
-        }
+static BOOL canPlayerFastForward(MPAVController *player) {
+    MPAVItem *item = [player respondsToSelector:@selector(currentItem)] ? [player currentItem] : nil;
+    id avItem = (item && [item respondsToSelector:@selector(playerItem)]) ? [item performSelector:@selector(playerItem)] : nil;
+    if (avItem && [avItem respondsToSelector:@selector(canPlayFastForward)]) {
+        return [[avItem valueForKey:@"canPlayFastForward"] boolValue];
+    }
+    return YES;
+}
+
+static void updateSpeedButtonUI(void) {
+    if (!sActiveTransportControls || ![sActiveTransportControls window]) return;
+    UIButton *btn = [sActiveTransportControls buttonForPart:0x80];
+    if (btn) {
+        [btn setImage:speedImageForRate(sCurrentTargetRate) forState:UIControlStateNormal];
+    }
+    if ([sActiveTransportControls respondsToSelector:@selector(_updateButtonImageForPart:)]) {
+        [sActiveTransportControls _updateButtonImageForPart:0x80];
     }
 }
 
-// Hook AVPlayer setRate: to preserve custom speed during pause, seek, and scrub
-%hook AVPlayer
+// Coalesces rapid +/-10s taps to respect A4/A5 hardware demux turnaround (~0.5s)
+@interface VCPSeekDispatcher : NSObject {
+    double _targetTime;
+    double _committedTime;
+    NSTimeInterval _lastCommit;
+    NSTimeInterval _lastTap;
+    BOOL _timerScheduled;
+    MPAVController *_player;
+}
++ (instancetype)sharedInstance;
+- (void)handleSeekDelta:(double)delta withPlayer:(MPAVController *)player;
+- (void)reset;
+@end
 
-- (void)setRate:(float)rate {
-    if (sTweakEnabled && rate > 0.0f && sCurrentTargetRate > 0.0f && sCurrentTargetRate != 1.0f) {
-        %orig(sCurrentTargetRate);
+@implementation VCPSeekDispatcher
+
++ (instancetype)sharedInstance {
+    static VCPSeekDispatcher *sInstance = nil;
+    if (!sInstance) {
+        sInstance = [[VCPSeekDispatcher alloc] init];
+        sInstance->_targetTime = -1.0;
+        sInstance->_committedTime = -1.0;
+    }
+    return sInstance;
+}
+
+- (void)handleSeekDelta:(double)delta withPlayer:(MPAVController *)player {
+    if (!player) return;
+
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    double dur = [player durationOfCurrentItemIfAvailable];
+
+    if (_targetTime < 0.0 || (now - _lastTap) > 1.5 || _player != player) {
+        _targetTime = [player currentTime] + delta;
+        _committedTime = -1.0;
     } else {
-        %orig(rate);
+        _targetTime += delta;
+    }
+
+    if (_targetTime < 0.0) _targetTime = 0.0;
+    if (dur > 0.0 && _targetTime > dur) _targetTime = dur;
+
+    _lastTap = now;
+    if (_player != player) {
+        [_player release];
+        _player = [player retain];
+    }
+
+    NSTimeInterval elapsed = now - _lastCommit;
+    if (elapsed >= 0.50) {
+        [self dispatchSeekNow];
+    } else if (!_timerScheduled) {
+        _timerScheduled = YES;
+        NSTimeInterval remaining = 0.50 - elapsed;
+        if (remaining < 0.01) remaining = 0.01;
+        [self performSelector:@selector(flushPendingSeek) withObject:nil afterDelay:remaining];
     }
 }
 
-%end
-
-// Reset speed when an item changes or ends
-%hook MPAVController
-
-- (void)_itemDidChange:(id)item {
-    sCurrentTargetRate = 1.0f;
-    [[VCPSeekDispatcher sharedInstance] reset];
-    %orig;
-    updateSpeedButtonUI();
+- (void)dispatchSeekNow {
+    if (_player && _targetTime >= 0.0) {
+        _committedTime = _targetTime;
+        _lastCommit = [NSDate timeIntervalSinceReferenceDate];
+        [_player setCurrentTime:_targetTime];
+    }
 }
 
-- (void)_itemPlaybackDidEnd:(id)notification {
-    sCurrentTargetRate = 1.0f;
-    [[VCPSeekDispatcher sharedInstance] reset];
-    %orig;
-    updateSpeedButtonUI();
+- (void)flushPendingSeek {
+    _timerScheduled = NO;
+    if (_player && _targetTime >= 0.0 && fabs(_targetTime - _committedTime) > 0.01) {
+        [self dispatchSeekNow];
+    }
 }
 
-%end
+- (void)reset {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(flushPendingSeek) object:nil];
+    _timerScheduled = NO;
+    _targetTime = -1.0;
+    _committedTime = -1.0;
+    _lastCommit = 0.0;
+    _lastTap = 0.0;
+    [_player release];
+    _player = nil;
+}
 
-@interface VCPSpeedHUD : UIView
+@end
+
+@interface VCPSpeedHUD : UIView {
+    UISegmentedControl *_segmentedControl;
+}
 @property (nonatomic, assign) MPAVController *player;
-@property (nonatomic, retain) UISegmentedControl *segmentedControl;
 + (instancetype)sharedHUD;
++ (void)dismissIfVisible;
 - (void)toggleInView:(UIView *)parentView withPlayer:(MPAVController *)player;
 - (void)dismissAnimated;
 @end
 
+static VCPSpeedHUD *sSharedHUD = nil;
+
 @implementation VCPSpeedHUD
 
 + (instancetype)sharedHUD {
-    static VCPSpeedHUD *sHUD = nil;
-    if (!sHUD) {
-        sHUD = [[VCPSpeedHUD alloc] initWithFrame:CGRectMake(0, 0, 310, 40)];
+    if (!sSharedHUD) {
+        sSharedHUD = [[VCPSpeedHUD alloc] initWithFrame:CGRectMake(0, 0, 310, 40)];
     }
-    return sHUD;
+    return sSharedHUD;
+}
+
++ (void)dismissIfVisible {
+    if (sSharedHUD && sSharedHUD.superview) {
+        [sSharedHUD dismissAnimated];
+    }
 }
 
 - (id)initWithFrame:(CGRect)frame {
@@ -273,10 +290,15 @@ static void updateSpeedButtonUI() {
         self.layer.masksToBounds = YES;
         self.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin;
 
-        NSArray *items = @[@"0.5x", @"0.75x", @"1x", @"1.25x", @"1.5x", @"2x"];
+        NSArray *items = [NSArray arrayWithObjects:kSpeedLabels count:kSpeedCount];
         _segmentedControl = [[UISegmentedControl alloc] initWithItems:items];
         _segmentedControl.segmentedControlStyle = UISegmentedControlStyleBar;
         _segmentedControl.tintColor = [UIColor darkGrayColor];
+        if ([_segmentedControl respondsToSelector:@selector(setTitleTextAttributes:forState:)]) {
+            NSDictionary *attrs = [NSDictionary dictionaryWithObject:[UIFont boldSystemFontOfSize:11.0f]
+                                                              forKey:UITextAttributeFont];
+            [_segmentedControl setTitleTextAttributes:attrs forState:UIControlStateNormal];
+        }
         _segmentedControl.frame = CGRectMake(5, 5, frame.size.width - 10, frame.size.height - 10);
         _segmentedControl.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [_segmentedControl addTarget:self action:@selector(speedChanged:) forControlEvents:UIControlEventValueChanged];
@@ -287,34 +309,27 @@ static void updateSpeedButtonUI() {
 
 - (void)speedChanged:(UISegmentedControl *)sender {
     if (!self.player) return;
-    float rate = 1.0f;
-    switch (sender.selectedSegmentIndex) {
-        case 0: rate = 0.5f; break;
-        case 1: rate = 0.75f; break;
-        case 2: rate = 1.0f; break;
-        case 3: rate = 1.25f; break;
-        case 4: rate = 1.5f; break;
-        case 5: rate = 2.0f; break;
+    NSInteger idx = sender.selectedSegmentIndex;
+    if (idx < 0 || (NSUInteger)idx >= kSpeedCount) return;
+
+    float rate = kSpeedRates[idx];
+    if (rate > 1.0f && !canPlayerFastForward(self.player)) {
+        sender.selectedSegmentIndex = (NSInteger)indexForRate(sCurrentTargetRate);
+        return;
     }
     sCurrentTargetRate = rate;
+
+    MPAVItem *item = [self.player respondsToSelector:@selector(currentItem)] ? [self.player currentItem] : nil;
+    if (item && [item respondsToSelector:@selector(setDefaultPlaybackRate:)]) {
+        [item setDefaultPlaybackRate:rate];
+    }
     if ([self.player isPlaying]) {
         [self.player setRate:rate];
     }
-    updateSpeedButtonUI();
 
+    updateSpeedButtonUI();
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(dismissAnimated) object:nil];
     [self performSelector:@selector(dismissAnimated) withObject:nil afterDelay:0.3];
-}
-
-- (void)updateSelectedIndex {
-    int idx = 2; // default 1x
-    if (sCurrentTargetRate >= 0.40f && sCurrentTargetRate <= 0.60f) idx = 0;
-    else if (sCurrentTargetRate >= 0.70f && sCurrentTargetRate <= 0.80f) idx = 1;
-    else if (sCurrentTargetRate >= 0.95f && sCurrentTargetRate <= 1.05f) idx = 2;
-    else if (sCurrentTargetRate >= 1.20f && sCurrentTargetRate <= 1.30f) idx = 3;
-    else if (sCurrentTargetRate >= 1.45f && sCurrentTargetRate <= 1.55f) idx = 4;
-    else if (sCurrentTargetRate >= 1.95f && sCurrentTargetRate <= 2.05f) idx = 5;
-    _segmentedControl.selectedSegmentIndex = idx;
 }
 
 - (void)toggleInView:(UIView *)parentView withPlayer:(MPAVController *)player {
@@ -325,49 +340,42 @@ static void updateSpeedButtonUI() {
     }
 
     self.player = player;
-    [self updateSelectedIndex];
+    BOOL canFF = canPlayerFastForward(player);
+    for (NSUInteger i = 0; i < kSpeedCount; i++) {
+        [_segmentedControl setEnabled:(kSpeedRates[i] <= 1.0f || canFF) forSegmentAtIndex:i];
+    }
+    _segmentedControl.selectedSegmentIndex = (NSInteger)indexForRate(sCurrentTargetRate);
 
-    // Find the topmost rotated view controller (MPMoviePlayerViewController or WK26MoviePresenterViewController)
-    // or enclosing overlay that shares the video display coordinates
     UIView *container = nil;
     UIWindow *win = [parentView window] ?: [[UIApplication sharedApplication] keyWindow];
-    if (win && win.rootViewController) {
+    if (win && [win respondsToSelector:@selector(rootViewController)] && win.rootViewController) {
         UIViewController *rvc = win.rootViewController;
-        while (rvc.presentedViewController) {
+        while ([rvc respondsToSelector:@selector(presentedViewController)] && rvc.presentedViewController) {
             rvc = rvc.presentedViewController;
         }
         container = rvc.view;
     }
     if (!container) {
-        UIView *v = parentView;
-        while (v) {
+        for (UIView *v = parentView; v; v = [v superview]) {
             if ([v isKindOfClass:objc_getClass("MPVideoOverlay")] ||
                 [v isKindOfClass:objc_getClass("MPFullScreenVideoOverlay")] ||
                 [v isKindOfClass:objc_getClass("MPSwipableView")]) {
                 container = v;
                 break;
             }
-            v = [v superview];
         }
     }
-    if (!container) {
-        container = win;
-    }
+    if (!container) container = win;
     if (!container) return;
 
     CGRect pFrame = [parentView convertRect:parentView.bounds toView:container];
-    CGFloat hudW = 310.0f;
+    CGFloat hudW = MIN(container.bounds.size.width - 20.0f, 450.0f);
     CGFloat hudH = 40.0f;
     CGFloat hudX = (container.bounds.size.width - hudW) / 2.0f;
-    CGFloat hudY;
+    CGFloat hudY = (pFrame.origin.y < container.bounds.size.height / 2.0f)
+        ? CGRectGetMaxY(pFrame) + 10.0f
+        : pFrame.origin.y - hudH - 10.0f;
 
-    if (pFrame.origin.y < container.bounds.size.height / 2.0f) {
-        hudY = CGRectGetMaxY(pFrame) + 10.0f;
-    } else {
-        hudY = pFrame.origin.y - hudH - 10.0f;
-    }
-
-    // Safety bounds check
     if (hudY < 10.0f) hudY = 10.0f;
     if (hudY + hudH > container.bounds.size.height - 10.0f) {
         hudY = container.bounds.size.height - hudH - 10.0f;
@@ -380,8 +388,6 @@ static void updateSpeedButtonUI() {
     [UIView animateWithDuration:0.25 animations:^{
         self.alpha = 1.0f;
     }];
-
-    // Auto dismiss after 4 seconds of inactivity
     [self performSelector:@selector(dismissAnimated) withObject:nil afterDelay:4.0];
 }
 
@@ -392,31 +398,44 @@ static void updateSpeedButtonUI() {
     } completion:^(BOOL finished) {
         if (self.alpha == 0.0f) {
             [self removeFromSuperview];
+            self.player = nil;
         }
     }];
 }
 
 @end
 
+static void resetPlaybackState(void) {
+    sCurrentTargetRate = 1.0f;
+    [[VCPSeekDispatcher sharedInstance] reset];
+    updateSpeedButtonUI();
+}
+
+%hook MPAVController
+
+- (void)_itemDidChange:(id)item {
+    resetPlaybackState();
+    %orig;
+}
+
+- (void)_itemPlaybackDidEndNotification:(id)notification {
+    resetPlaybackState();
+    %orig;
+}
+
+%end
+
 %hook MPFullScreenVideoOverlay
 
 - (void)setAlpha:(CGFloat)alpha {
     %orig;
-    if (alpha <= 0.05f) {
-        [[VCPSpeedHUD sharedHUD] dismissAnimated];
-    }
+    if (alpha <= 0.05f) [VCPSpeedHUD dismissIfVisible];
 }
 
 - (unsigned long long)_visiblePartsForTransportControlsWithParts:(unsigned long long)parts {
     unsigned long long orig = %orig(parts);
     if (!sTweakEnabled) return orig;
-    // ONLY show speed button (part 0x80) in landscape orientation on iPhone!
-    // In portrait, do not add 0x80 to prevent the HUD bar from overflowing the screen width.
-    int orient = [self interfaceOrientation];
-    if (UIInterfaceOrientationIsLandscape(orient)) {
-        return orig | 0x80;
-    }
-    return orig & ~0x80;
+    return UIInterfaceOrientationIsLandscape([self interfaceOrientation]) ? (orig | 0x80) : (orig & ~0x80);
 }
 
 %end
@@ -425,23 +444,12 @@ static void updateSpeedButtonUI() {
 
 - (void)setAlpha:(CGFloat)alpha {
     %orig;
-    if (alpha <= 0.05f) {
-        [[VCPSpeedHUD sharedHUD] dismissAnimated];
-    }
+    if (alpha <= 0.05f) [VCPSpeedHUD dismissIfVisible];
 }
 
-- (void)setVisibleParts:(unsigned long long)parts animate:(BOOL)animate {
-    if (sTweakEnabled) {
-        parts |= 0x80;
-    }
-    %orig(parts, animate);
-}
-
-- (void)setDesiredParts:(unsigned long long)parts animate:(BOOL)animate {
-    if (sTweakEnabled) {
-        parts |= 0x80;
-    }
-    %orig(parts, animate);
+- (unsigned long long)_convertedPartsMask:(unsigned long long)parts {
+    unsigned long long orig = %orig(parts);
+    return sTweakEnabled ? (orig | 0x80) : orig;
 }
 
 %end
@@ -449,42 +457,33 @@ static void updateSpeedButtonUI() {
 %hook MPTransportControls
 
 - (void)dealloc {
-    if (sActiveTransportControls == self) {
-        sActiveTransportControls = nil;
-    }
+    if (sActiveTransportControls == self) sActiveTransportControls = nil;
     %orig;
 }
 
 - (void)willMoveToWindow:(UIWindow *)newWindow {
     %orig;
-    if (!newWindow && sActiveTransportControls == self) {
-        sActiveTransportControls = nil;
-    }
+    if (!newWindow && sActiveTransportControls == self) sActiveTransportControls = nil;
 }
 
 - (void)didMoveToWindow {
     %orig;
-    if (isVideoTransport(self)) {
-        sActiveTransportControls = self;
-    }
+    if (isVideoTransport(self)) sActiveTransportControls = self;
 }
 
 - (void)_handleTapForPart:(unsigned long long)part {
     if (sTweakEnabled && isVideoTransport(self)) {
         sActiveTransportControls = self;
-        if (part == 2 || part == 0x2000000) { // Prev or 30s Rewind -> -10s
-            MPAVController *p = [self player];
-            [[VCPSeekDispatcher sharedInstance] handleSeekDelta:-10.0 withPlayer:p];
+        if (part == 0x2 || part == 0x2000000) {
+            [[VCPSeekDispatcher sharedInstance] handleSeekDelta:-10.0 withPlayer:[self player]];
             return;
         }
-        if (part == 4) { // Next -> +10s
-            MPAVController *p = [self player];
-            [[VCPSeekDispatcher sharedInstance] handleSeekDelta:10.0 withPlayer:p];
+        if (part == 0x4 || part == 0x4000000) {
+            [[VCPSeekDispatcher sharedInstance] handleSeekDelta:10.0 withPlayer:[self player]];
             return;
         }
-        if (part == 0x80) { // Bookmark button in landscape -> Speed Selector HUD
-            MPAVController *p = [self player];
-            [[VCPSpeedHUD sharedHUD] toggleInView:self withPlayer:p];
+        if (part == 0x80) {
+            [[VCPSpeedHUD sharedHUD] toggleInView:self withPlayer:[self player]];
             return;
         }
     }
@@ -492,101 +491,40 @@ static void updateSpeedButtonUI() {
 }
 
 - (void)_handleHoldForPart:(unsigned long long)part {
-    if (sTweakEnabled && isVideoTransport(self) && (part == 2 || part == 4 || part == 0x80 || part == 0x2000000)) {
-        return; // block continuous scan seeking
+    if (sTweakEnabled && isVideoTransport(self) &&
+        (part == 0x2 || part == 0x4 || part == 0x80 || part == 0x2000000 || part == 0x4000000)) {
+        return;
     }
     %orig;
-}
-
-- (void)setVisibleParts:(unsigned long long)parts animated:(BOOL)animated {
-    if (sTweakEnabled && isVideoTransport(self)) {
-        parts |= 0x80;
-    }
-    %orig(parts, animated);
-}
-
-- (void)setVisibleParts:(unsigned long long)parts {
-    if (sTweakEnabled && isVideoTransport(self)) {
-        parts |= 0x80;
-    }
-    %orig(parts);
-}
-
-- (void)setDesiredParts:(unsigned long long)parts animated:(BOOL)animated {
-    if (sTweakEnabled && isVideoTransport(self)) {
-        parts |= 0x80;
-    }
-    %orig(parts, animated);
-}
-
-- (void)setDesiredParts:(unsigned long long)parts {
-    if (sTweakEnabled && isVideoTransport(self)) {
-        parts |= 0x80;
-    }
-    %orig(parts);
 }
 
 - (void)setAlpha:(CGFloat)alpha {
     %orig;
-    if (alpha <= 0.05f) {
-        [[VCPSpeedHUD sharedHUD] dismissAnimated];
-    }
+    if (alpha <= 0.05f) [VCPSpeedHUD dismissIfVisible];
 }
 
 - (void)setHidden:(BOOL)hidden {
     %orig;
-    if (hidden) {
-        [[VCPSpeedHUD sharedHUD] dismissAnimated];
-    }
+    if (hidden) [VCPSpeedHUD dismissIfVisible];
 }
 
 - (UIImage *)buttonImageForPart:(unsigned long long)part {
     if (sTweakEnabled && isVideoTransport(self)) {
-        loadCustomImagesIfNeeded();
-        if ((part == 2 || part == 0x2000000) && sSkipBack10) {
-            return sSkipBack10;
-        }
-        if (part == 4 && sSkipForward10) {
-            return sSkipForward10;
-        }
-        if (part == 0x80) {
-            return speedImageForRate(sCurrentTargetRate);
-        }
+        UIImage *img = customImageForPart(part);
+        if (img) return img;
     }
     return %orig;
 }
 
 %end
 
-// Explicitly hook MPPadFullScreenTransportControls on iPad because it overrides buttonImageForPart:
+// MPPadFullScreenTransportControls overrides buttonImageForPart: for 0x2 and 0x4
 %hook MPPadFullScreenTransportControls
 
-- (void)setAlpha:(CGFloat)alpha {
-    %orig;
-    if (alpha <= 0.05f) {
-        [[VCPSpeedHUD sharedHUD] dismissAnimated];
-    }
-}
-
-- (void)setHidden:(BOOL)hidden {
-    %orig;
-    if (hidden) {
-        [[VCPSpeedHUD sharedHUD] dismissAnimated];
-    }
-}
-
 - (UIImage *)buttonImageForPart:(unsigned long long)part {
-    if (sTweakEnabled) {
-        loadCustomImagesIfNeeded();
-        if ((part == 2 || part == 0x2000000) && sSkipBack10) {
-            return sSkipBack10;
-        }
-        if (part == 4 && sSkipForward10) {
-            return sSkipForward10;
-        }
-        if (part == 0x80) {
-            return speedImageForRate(sCurrentTargetRate);
-        }
+    if (sTweakEnabled && (part == 0x2 || part == 0x4)) {
+        UIImage *img = customImageForPart(part);
+        if (img) return img;
     }
     return %orig;
 }

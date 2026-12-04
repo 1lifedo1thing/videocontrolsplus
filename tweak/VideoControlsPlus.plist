@@ -1,1 +1,1 @@
-{ Filter = { Bundles = ( "com.apple.UIKit", "com.apple.MediaPlayer", "eu.heinelt.ifile" ); }; }
+{ Filter = { Bundles = ( "com.apple.MediaPlayer", "eu.heinelt.ifile" ); }; }

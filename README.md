@@ -30,7 +30,7 @@
 
 **VideoControls+** revives and modernizes the native media player (`MediaPlayer.framework`), which powers MobileSafari, Classic YouTube, Videos.app, and WebKit video playback on iOS 6.0 through iOS 6.1.6.
 
-It replaces the archaic, useless chapter/track skip buttons with discrete **±10-second skip** buttons featuring Apple's original circular arrow skeuomorphic styling. Additionally, it repurposes the unused bookmark button in fullscreen landscape into a modern, fast **horizontal playback speed selector HUD** (`0.5x` to `2.0x`).
+It replaces the archaic, useless chapter/track skip buttons with discrete **±10-second skip** buttons featuring Apple's original circular arrow skeuomorphic styling. Additionally, it repurposes the unused bookmark button in fullscreen landscape into a modern, fast **horizontal playback speed selector HUD** (`0.5x` to `2.5x` with pitch-corrected audio, including HLS streams).
 
 ---
 
@@ -42,11 +42,16 @@ It replaces the archaic, useless chapter/track skip buttons with discrete **±10
   - Fast tap response with intelligent hardware seek turnaround protection.
   - Blocks continuous seeking lockup on long press.
 
-- **Horizontal Speed HUD (`0.5x`, `0.75x`, `1.0x`, `1.25x`, `1.5x`, `2.0x`)**
-  - **No scrolling required**: all 6 speed presets fit in a single row using a native `UISegmentedControl` in `UIBarStyleBlackTranslucent`.
-  - Exactly **1 tap** to select any speed (including 2.0x).
+- **Horizontal Speed HUD (`0.5x`, `0.75x`, `1x`, `1.25x`, `1.5x`, `1.75x`, `2x`, `2.25x`, `2.5x`)**
+  - **No scrolling required**: all 9 speed presets fit in a single row using a native `UISegmentedControl` in `UIBarStyleBlackTranslucent`.
+  - **0.5x–2.5x with audio including HLS**: includes `VideoControlsPlusHLS` (`mediaserverd` hook) so speeds up to `2.5x` work with audio on both local/progressive video and HTTP Live Streaming (HLS).
+  - Exactly **1 tap** to select any speed (up to `2.5x`).
   - Floating HUD floats right above the transport bar and auto-dismisses smoothly after selection or inactivity.
   - Dynamic button badge in the player toolbar continuously shows the active speed multiplier.
+
+- **Minimal Hooks & Clean Architecture**
+  - Minimal `MediaPlayer.framework` transport and rate hooks for low overhead and better stability across iOS 6 apps (Safari, YouTube, Videos, iFile).
+  - Hardened `vcphelper` (`lstat` check and direct `fork`/`execve` without shell/`PATH` reliance) for toggling iFile playback support cleanly.
 
 - **Playback Rate Preservation**
   - Hooks `-[AVPlayer setRate:]` so playback speed does not unexpectedly reset to 1.0x when pausing, scrubbing the seek slider, or skipping.
@@ -81,10 +86,10 @@ This project was developed with assistance from Large Language Models (AI) for c
 4. Search for **VideoControls+** and tap **Install**.
 
 ### Manual DEB Installation
-Download `com.noname122021.videocontrolsplus_1.0.2_iphoneos-arm.deb` from the [Releases](https://github.com/noname122021/videocontrolsplus/releases) tab and install via terminal / iFile:
+Download `com.noname122021.videocontrolsplus_1.1.0_iphoneos-arm.deb` from the [Releases](https://github.com/noname122021/videocontrolsplus/releases) tab and install via terminal / iFile:
 ```bash
-dpkg -i com.noname122021.videocontrolsplus_1.0.2_iphoneos-arm.deb
-killall -9 YouTube MobileSafari Videos
+dpkg -i com.noname122021.videocontrolsplus_1.1.0_iphoneos-arm.deb
+killall -9 YouTube MobileSafari Videos mediaserverd
 ```
 
 ---
@@ -92,14 +97,16 @@ killall -9 YouTube MobileSafari Videos
 ## Building from Source
 
 ### Prerequisites
-- [Theos](https://theos.dev/) development suite.
+- [meow](https://github.com/sqmrak/meow) (or [Theos](https://theos.dev/) fallback).
 - iOS SDK 6.1+ with ARMv7 support.
 
 ```bash
 git clone https://github.com/noname122021/videocontrolsplus.git
 cd videocontrolsplus/tweak
-make clean package FINALPACKAGE=1
+meow build
 ```
+
+built with meow by sqmrak, https://github.com/sqmrak/meow
 
 ---
 
