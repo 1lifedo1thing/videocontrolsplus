@@ -44,7 +44,7 @@ filter_executables = ["mediaserverd"]
 [package]
 id = "com.noname122021.videocontrolsplus"
 name = "VideoControls+"
-version = "1.1.0"
+version = "1.1.1"
 description = "Modern skip and speed controls for iOS 6 video player."
 maintainer = "noname122021"
 author = "noname122021"

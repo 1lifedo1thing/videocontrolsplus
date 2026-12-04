@@ -43,7 +43,7 @@
 
 - **Горизонтальный Segmented HUD (`0.5x`, `0.75x`, `1x`, `1.25x`, `1.5x`, `1.75x`, `2x`, `2.25x`, `2.5x`)**
   - **Никаких вертикальных простыней и скролла**: все 9 скоростей умещаются в один ряд прямо над панелью управления в нативном стиле `UISegmentedControl` (`UIBarStyleBlackTranslucent`).
-  - **0.5x–2.5x со звуком, включая HLS**: встроенный модуль `VideoControlsPlusHLS` (хук в `mediaserverd`) обеспечивает воспроизведение со звуком на скоростях до `2.5x` как для локальных видео, так и для HLS-потоков.
+  - **0.5x–2.5x со звуком, включая HLS и плавный MP4**: встроенный модуль `VideoControlsPlusHLS` (хук в `mediaserverd` и патчи `FigPlaybackBoss`) обеспечивает плавное воспроизведение со звуком на скоростях до `2.5x` (включая `2.25x–2.5x`) как в локальных/MP4-видео (Safari, «Видео»), так и в HLS-потоках.
   - Выбор любой скорости (вплоть до `2.5x`) ровно **в 1 клик**.
   - Плавное появление и автоскрытие через 0.3 с после выбора или 4 с бездействия.
   - Динамический бейдж на кнопке в плеере наглядно показывает текущую скорость (`0.5x`, `1x`, `2.5x` и т.д.).
@@ -85,9 +85,9 @@
 4. Найдите **VideoControls+** и нажмите **Установить**.
 
 ### Ручная установка .deb
-Скачайте `com.noname122021.videocontrolsplus_1.1.0_iphoneos-arm.deb` из вкладки [Releases](https://github.com/noname122021/videocontrolsplus/releases) и установите через iFile или терминал:
+Скачайте `com.noname122021.videocontrolsplus_1.1.1_iphoneos-arm.deb` из вкладки [Releases](https://github.com/noname122021/videocontrolsplus/releases) и установите через iFile или терминал:
 ```bash
-dpkg -i com.noname122021.videocontrolsplus_1.1.0_iphoneos-arm.deb
+dpkg -i com.noname122021.videocontrolsplus_1.1.1_iphoneos-arm.deb
 killall -9 YouTube MobileSafari Videos mediaserverd
 ```
 

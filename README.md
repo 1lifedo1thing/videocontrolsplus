@@ -44,7 +44,7 @@ It replaces the archaic, useless chapter/track skip buttons with discrete **±10
 
 - **Horizontal Speed HUD (`0.5x`, `0.75x`, `1x`, `1.25x`, `1.5x`, `1.75x`, `2x`, `2.25x`, `2.5x`)**
   - **No scrolling required**: all 9 speed presets fit in a single row using a native `UISegmentedControl` in `UIBarStyleBlackTranslucent`.
-  - **0.5x–2.5x with audio including HLS**: includes `VideoControlsPlusHLS` (`mediaserverd` hook) so speeds up to `2.5x` work with audio on both local/progressive video and HTTP Live Streaming (HLS).
+  - **0.5x–2.5x with audio including HLS & smooth MP4**: includes `VideoControlsPlusHLS` (`mediaserverd` hook + `FigPlaybackBoss` patches) so speeds up to `2.5x` play smoothly with synced audio on both local/progressive MP4 (Safari, Videos) and HTTP Live Streaming (HLS).
   - Exactly **1 tap** to select any speed (up to `2.5x`).
   - Floating HUD floats right above the transport bar and auto-dismisses smoothly after selection or inactivity.
   - Dynamic button badge in the player toolbar continuously shows the active speed multiplier.
@@ -86,9 +86,9 @@ This project was developed with assistance from Large Language Models (AI) for c
 4. Search for **VideoControls+** and tap **Install**.
 
 ### Manual DEB Installation
-Download `com.noname122021.videocontrolsplus_1.1.0_iphoneos-arm.deb` from the [Releases](https://github.com/noname122021/videocontrolsplus/releases) tab and install via terminal / iFile:
+Download `com.noname122021.videocontrolsplus_1.1.1_iphoneos-arm.deb` from the [Releases](https://github.com/noname122021/videocontrolsplus/releases) tab and install via terminal / iFile:
 ```bash
-dpkg -i com.noname122021.videocontrolsplus_1.1.0_iphoneos-arm.deb
+dpkg -i com.noname122021.videocontrolsplus_1.1.1_iphoneos-arm.deb
 killall -9 YouTube MobileSafari Videos mediaserverd
 ```
 

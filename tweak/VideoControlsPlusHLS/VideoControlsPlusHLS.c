@@ -40,11 +40,55 @@ static int patch_bytes(void *addr, const uint8_t *expected, const uint8_t *patch
     return memcmp(cur, patch, len) == 0;
 }
 
+static void patch_playback_boss_2x5(MSImageRef img) {
+    void *sym_setRate       = MSFindSymbol(img, "_FigPlaybackBossSetRate");
+    void *sym_scrub         = MSFindSymbol(img, "_bossSetMentorModesToScrub");
+    void *sym_setRateAnchor = MSFindSymbol(img, "_FigPlaybackBossSetRateAndAnchorTime");
+    if (!sym_setRate || !sym_scrub || !sym_setRateAnchor) return;
+
+    // 1) getPlaybackBossSnippetRate: raise snippet-mode threshold 2.1 -> 2.6 and pass rate through instead of clamping >1.75 to 2.0f
+    uint8_t *b1 = (uint8_t *)((uintptr_t)sym_setRate & ~1UL) + 0x384;
+    const uint8_t bexp1[8] = { 0xcd, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0x00, 0x40 }; // 2.1 (double)
+    const uint8_t bpat1[8] = { 0xcd, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0x04, 0x40 }; // 2.6 (double)
+
+    uint8_t *b2 = (uint8_t *)((uintptr_t)sym_setRate & ~1UL) + 0x2e0;
+    const uint8_t bexp2[4] = { 0x4f, 0xf0, 0x80, 0x40 }; // mov.w r0, #0x40000000 (2.0f)
+    const uint8_t bpat2[4] = { 0x18, 0xee, 0x10, 0x0a }; // vmov r0, s16
+
+    // 2) VideoMentor options helper: raise PlayIFramesWithMinimumInterval threshold 2.0f -> 2.5f
+    uint8_t *b3 = (uint8_t *)((uintptr_t)sym_scrub & ~1UL) + 0x3a2;
+    const uint8_t bexp3[4] = { 0x80, 0xef, 0x10, 0x1f }; // vmov.f32 d1, #2.0
+    const uint8_t bpat3[4] = { 0x80, 0xef, 0x14, 0x1f }; // vmov.f32 d1, #2.5
+
+    // 3) FigPlaybackBossSetRateAndAnchorTime: raise fast-path / snap threshold 2.0 -> 2.5
+    uint8_t *b4 = (uint8_t *)((uintptr_t)sym_setRateAnchor & ~1UL) + 0x15e;
+    const uint8_t bexp4[4] = { 0xb0, 0xee, 0x00, 0x9b }; // vmov.f64 d9, #2.0
+    const uint8_t bpat4[4] = { 0xb0, 0xee, 0x04, 0x9b }; // vmov.f64 d9, #2.5
+
+    if (!patch_bytes(b1, bexp1, bpat1, 8)) return;
+    if (!patch_bytes(b2, bexp2, bpat2, 4)) {
+        patch_bytes(b1, bpat1, bexp1, 8);
+        return;
+    }
+    if (!patch_bytes(b3, bexp3, bpat3, 4)) {
+        patch_bytes(b2, bpat2, bexp2, 4);
+        patch_bytes(b1, bpat1, bexp1, 8);
+        return;
+    }
+    if (!patch_bytes(b4, bexp4, bpat4, 4)) {
+        patch_bytes(b3, bpat3, bexp3, 4);
+        patch_bytes(b2, bpat2, bexp2, 4);
+        patch_bytes(b1, bpat1, bexp1, 8);
+    }
+}
+
 __attribute__((constructor))
 static void hls2x_init(void) {
     const char *mt_path = "/System/Library/Frameworks/MediaToolbox.framework/MediaToolbox";
     MSImageRef img = MSGetImageByName(mt_path);
     if (!img) return;
+
+    patch_playback_boss_2x5(img);
 
     void *sym_setRateWithFade = MSFindSymbol(img, "_fpfs_SetRateWithFade");
     void *sym_setRateInternal = MSFindSymbol(img, "_fpfs_setRateInternal");
